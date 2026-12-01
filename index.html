@@ -80,7 +80,7 @@ th{font-size:13px;color:var(--mut)}
 .mat{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px 12px;align-items:center;margin-bottom:8px}
 .mat small{display:block;color:var(--mut);font-size:13px}
 .scroll{overflow-x:auto}
-.seg{display:flex;margin:0 0 16px;max-width:460px}.seg button{flex:1;border-radius:0;font-size:15px;padding:8px 10px}.seg button:first-child{border-radius:10px 0 0 10px}.seg button:last-child{border-radius:0 10px 10px 0;border-left:0}.seg button.on{background:var(--ink);color:var(--bg)}
+.seg{display:flex;margin:0 0 16px;max-width:460px}.seg button{flex:1;border-radius:0;font-size:15px;padding:8px 10px}.seg button:first-child{border-radius:10px 0 0 10px}.seg button:last-child{border-radius:0 10px 10px 0}.seg button+button{border-left:0}.seg button.on{background:var(--ink);color:var(--bg)}
 input[type=range]{padding:0;accent-color:var(--red);border:0}
 .pt{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.pt b{white-space:nowrap}.pt span{flex:1;color:var(--mut);font-size:14px}.pt button{min-height:40px;padding:4px 12px;font-size:14px;border-width:1px}
 .mini{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:6px 0 10px}.mini .card b{font-size:24px}
@@ -105,7 +105,7 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
   <div class="grid2">
     <div>
       <h2>Mide la sala</h2>
-      <div class="seg" role="group" aria-label="Forma de medir"><button type="button" data-mode="sweep">Barrido por el PA</button><button type="button" data-mode="clap">Golpe</button></div>
+      <div class="seg" role="group" aria-label="Forma de medir"><button type="button" data-mode="sweep">Barrido</button><button type="button" data-mode="noise">Ruido rosa</button><button type="button" data-mode="clap">Golpe</button></div>
       <div id="m-sweep">
         <ol class="steps">
           <li>dbx RTA-M a la entrada 1 de la UMC con phantom (+48 V). Salidas de la UMC al PA.</li>
@@ -113,11 +113,20 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
           <li>Sube el PA despacio: el barrido debe oírse claro por encima del ruido del salón, sin saturar la UMC.</li>
           <li>Mide de 3 a 5 puntos distintos. La app saca el promedio.</li>
         </ol>
-        <div class="form">
+</div>
+      </div>
+      <div id="m-noise" hidden>
+        <ol class="steps">
+          <li>Mismo cableado que el barrido: dbx a la entrada 1, salidas de la UMC al PA.</li>
+          <li>Empieza a grabar la UMC con tu app de grabación en WAV.</li>
+          <li>Toca «Reproducir ruido rosa cortado»: suena 4 s y se corta de golpe. Deja grabar 4 s más.</li>
+          <li>Sube la grabación. Repite en 3 a 5 puntos.</li>
+        </ol>
+      </div>
+      <div class="form" id="m-lvl">
           <div><label for="dev">Entrada</label><select id="dev"><option value="">Predeterminada (la UMC si está conectada)</option></select></div>
           <div><label for="lvl">Nivel del barrido: <span id="lvlv"></span></label><input id="lvl" type="range" min="-30" max="0" step="1"></div>
-        </div>
-      </div>
+        
       <div id="m-clap" hidden>
         <ol class="steps">
           <li>Párate donde va el público, lejos de las paredes.</li>
@@ -237,6 +246,22 @@ function decay(y,fs){
   const cl=(a)=>et-a>0?10*Math.log10(a/(et-a)):null;
   return {pts,f,met,rt:f?f.rt:null,dr:10*Math.log10(pe/ns),c50:cl(e50),c80:cl(e80)};
 }
+function decayNoise(y,fs){
+  const bk=Math.max(1,Math.round(fs*0.005)),nb=Math.floor(y.length/bk),lv=new Float64Array(nb);
+  for(let b=0;b<nb;b++){let e=0;for(let j=b*bk;j<(b+1)*bk;j++)e+=y[j]*y[j];lv[b]=10*Math.log10(e/bk+1e-30)}
+  const sm=new Float64Array(nb);for(let b=0;b<nb;b++){let a=0,c=0;for(let k=Math.max(0,b-20);k<=Math.min(nb-1,b+20);k++){a+=lv[k];c++}sm[b]=a/c}
+  let mx=-1e9;for(let b=0;b<nb;b++)if(sm[b]>mx)mx=sm[b];
+  const pl=Array.from(sm).filter(v=>v>mx-6).sort((a,b)=>a-b),P=pl[Math.floor(pl.length/2)];
+  let cut=-1;for(let b=nb-1;b>=0;b--)if(sm[b]>P-3){cut=b;break}
+  if(cut<0||(nb-cut)*bk/fs<0.8)return {err:'el ruido no se cortó con silencio después'};
+  while(cut<nb-1&&lv[cut+1]>P-3)cut++;
+  const tl=lv.slice(cut).slice(-Math.floor((nb-cut)*0.25)).sort((a,b)=>a-b),fl=tl[Math.floor(tl.length/2)],dr=P-fl;
+  const W=6,pts=[];for(let b=cut;b<nb;b++){let e=0,c=0;for(let k=Math.max(cut,b-W);k<=Math.min(nb-1,b+W);k++){e+=Math.pow(10,lv[k]/10);c++}pts.push([(b-cut)*bk/fs,10*Math.log10(e/c)-P])}
+  const fit=(a,c)=>{if(dr<-c+8)return null;let end=pts.findIndex(q=>q[1]<fl-P+8);if(end<0)end=pts.length;const s=pts.slice(0,end).filter(q=>q[1]<=a&&q[1]>=c);if(s.length<8)return null;
+    let sx=0,sy=0,sxx=0,sxy=0,syy=0;for(const[x,v]of s){sx+=x;sy+=v;sxx+=x*x;sxy+=x*v;syy+=v*v}const k=s.length,sl=(k*sxy-sx*sy)/(k*sxx-sx*sx),rr=(k*sxy-sx*sy)/Math.sqrt((k*sxx-sx*sx)*(k*syy-sy*sy));if(!(sl<0)||!(rr<-0.95))return null;return {rt:-60/sl,sl,ic:(sy-sl*sx)/k}};
+  let f=fit(-5,-25),met='T20';if(!f){f=fit(-5,-15);met='T10'}
+  return {pts,f,met,rt:f?f.rt:null,dr,c50:null,c80:null};
+}
 function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
   for(let len=2;len<=n;len<<=1){const h=len>>1,ang=-2*Math.PI/len;for(let j=0;j<h;j++){const cr=Math.cos(ang*j),ci=Math.sin(ang*j);for(let i=j;i<n;i+=len){const b=i+h,xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[i]-xr;im[b]=im[i]-xi;re[i]+=xr;im[i]+=xi}}}}
 function conv(a,b){const L=a.length+b.length-1;let n=1;while(n<L)n<<=1;const ar=new Float64Array(n),ai=new Float64Array(n),br=new Float64Array(n),bi=new Float64Array(n);ar.set(a);br.set(b);fft(ar,ai);fft(br,bi);
@@ -245,17 +270,20 @@ function sweep(fs,g){const f1=30,f2=Math.min(20000,fs*0.45),T=4,N=Math.round(T*f
   for(let i=0;i<N;i++){const w=i<fd?i/fd:i>N-fd?(N-i)/fd:1;sw[i]=Math.sin(K*(Math.exp(i/fs*L/T)-1))*w}
   for(let i=0;i<N;i++)inv[i]=sw[N-1-i]*Math.exp(-(i/fs)*L/T);
   const out=sw.map(v=>v*g);return {out,inv,N}}
+function pink(fs,g,secs){const n=Math.round(fs*secs),o=new Float32Array(n);let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0,m=0;
+  for(let i=0;i<n;i++){const w=Math.random()*2-1;b0=0.99886*b0+w*0.0555179;b1=0.99332*b1+w*0.0750759;b2=0.969*b2+w*0.153852;b3=0.8665*b3+w*0.3104856;b4=0.55*b4+w*0.5329522;b5=-0.7616*b5-w*0.016898;const v=b0+b1+b2+b3+b4+b5+b6+w*0.5362;b6=w*0.115926;o[i]=v;if(Math.abs(v)>m)m=Math.abs(v)}
+  const fd=Math.round(fs*0.02);for(let i=0;i<n;i++)o[i]=o[i]/m*g*(i<fd?i/fd:1);return o}
 function irFrom(rec,inv,fs,tail){const ir=conv(rec,inv);let p=0,m=0;for(let i=0;i<ir.length;i++){const a=Math.abs(ir[i]);if(a>m){m=a;p=i}}
   const x=ir.slice(Math.max(0,p-Math.round(fs*0.01)),Math.min(ir.length,p+Math.round(fs*tail*0.95)));for(let i=0;i<x.length;i++)x[i]/=m;return x}
 function run(x,fs,kind){
-  const all=decay(x,fs);
+  const D=kind==='Ruido'?decayNoise:decay,all=D(x,fs);
   if(kind==='Barrido'&&all.err){msg('Sin reverberación medible. Si estás en lazo (salida → entrada de la UMC), esto es lo correcto: la cadena está limpia y lista para medir salas.');M=null;drawEdc();return}
-  if(all.err){msg('No encontré la cola de la sala: el golpe quedó '+all.err+'. Deja silencio después del golpe.',1);return}
-  M=B.map(f=>decay(biq(biq(x,fs,f),fs,f),fs));
+  if(all.err){msg(kind==='Ruido'?'No encontré el corte: '+all.err+'. Deja grabar 4 s de silencio después del corte.':'No encontré la cola de la sala: el golpe quedó '+all.err+'. Deja silencio después del golpe.',1);return}
+  M=B.map(f=>D(biq(biq(x,fs,f),fs,f),fs));
   const g=r=>r&&!r.err;
   const pt={k:kind,rt:M.map(r=>g(r)&&r.rt>0.1&&r.rt<12?Math.round(r.rt*100)/100:null),c50:M.map(r=>g(r)&&r.c50!=null?Math.round(r.c50*10)/10:null),c80:M.map(r=>g(r)&&r.c80!=null?Math.round(r.c80*10)/10:null),dr:M.map(r=>g(r)?Math.round(r.dr):null)};
   const ok=pt.rt.filter(v=>v).length;
-  if(!ok&&kind==='Barrido'&&all.dr>40){msg('Sin reverberación medible. Si estás en lazo (salida → entrada de la UMC), esto es lo correcto: la cadena está limpia y lista para medir salas.');M=null;drawEdc();return}
+  if(!ok&&kind!=='Golpe'&&all.dr>40){msg('Sin reverberación medible. Si estás en lazo (salida → entrada de la UMC), esto es lo correcto: la cadena está limpia y lista para medir salas.');M=null;drawEdc();return}
   if(!ok){msg(kind==='Barrido'?'El barrido llegó muy bajo sobre el ruido. Sube el PA o la ganancia de la UMC.':'El golpe no tuvo suficiente fuerza sobre el ruido. Prueba con un globo.',1);drawEdc();return}
   S.pts.push(pt);avgPts();
   const weak=pt.dr.filter(v=>v!=null&&v<35).length,rv=pt.rt.filter(v=>v);
@@ -286,7 +314,11 @@ const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
   try{
-    if(S.mode==='sweep'){
+    if(S.mode==='noise'){
+      const r=await capture(0.4+4+4,ac=>{const o=pink(ac.sampleRate,Math.pow(10,S.lvl/20),4),bf=ac.createBuffer(1,o.length,ac.sampleRate);bf.copyToChannel(o,0);const s=ac.createBufferSource();s.buffer=bf;s.connect(ac.destination);s.start(ac.currentTime+0.4);msg('Sonando el ruido… luego se corta')});
+      LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
+      if(r.lost>0.01)msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Usa «Reproducir ruido rosa cortado» con una app de grabación y súbela.',1);else run(r.x,r.fs,'Ruido');
+    }else if(S.mode==='sweep'){
       let sw=null;const tail=4,pre=0.4;
       const r=await capture(pre+4+tail+0.3,ac=>{sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20));const b=ac.createBuffer(1,sw.N,ac.sampleRate);b.copyToChannel(sw.out,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+pre);msg('Midiendo… silencio en el salón')});
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
@@ -306,7 +338,8 @@ $('file').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;msg('Analizando…');
   try{const ab=await f.arrayBuffer(),ac=new AC(),au=await ac.decodeAudioData(ab);let x=au.getChannelData(0);const fs=au.sampleRate;ac.close();
     const gp=gaps(x);if(gp>0.01){msg('Esa grabación tiene huecos de silencio digital: falta el '+Math.round(gp*100)+'% del audio. Grábala con otra app.',1);e.target.value='';return}
-    if(S.mode==='sweep'){if(x.length>fs*40)x=x.slice(0,fs*40);if(peakOf(x)>0.98)msg('Ojo: la grabación saturó.',1);await new Promise(r=>setTimeout(r,30));run(irFrom(x,sweep(fs,1).inv,fs,4),fs,'Barrido')}
+    if(S.mode==='noise'){if(x.length>fs*40)x=x.slice(0,fs*40);run(x,fs,'Ruido')}
+    else if(S.mode==='sweep'){if(x.length>fs*40)x=x.slice(0,fs*40);if(peakOf(x)>0.98)msg('Ojo: la grabación saturó.',1);await new Promise(r=>setTimeout(r,30));run(irFrom(x,sweep(fs,1).inv,fs,4),fs,'Barrido')}
     else{if(x.length>fs*20)x=x.slice(0,fs*20);run(x,fs,'Golpe')}}
   catch(err){msg('No pude leer ese audio. Prueba con WAV o M4A.',1)}
   e.target.value='';
@@ -329,8 +362,8 @@ function renderMedir(){
   const c5=avgK('c50'),c8=avgK('c80');$('c50').textContent=c5==null?'–':nf(c5,1)+' dB';$('c80').textContent=c8==null?'–':nf(c8,1)+' dB';
   $('pts').innerHTML=S.pts.map((p,i)=>`<div class="pt"><b>Punto ${i+1}</b><span>${p.k} · ${p.rt[2]&&p.rt[3]?nf((p.rt[2]+p.rt[3])/2,2)+' s':'–'}${p.c80[3]!=null?' · C80 '+nf(p.c80[3],1)+' dB':''}${p.dr[3]!=null?' · rango '+p.dr[3]+' dB':''}</span><button type="button" data-del="${i}">Quitar</button></div>`).join('');
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===S.mode));
-  $('m-sweep').hidden=S.mode!=='sweep';$('m-clap').hidden=S.mode!=='clap';$('rec').textContent=S.mode==='sweep'?'Medir punto (≈ 9 s)':'Grabar golpe (6 s)';
-  $('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode!=='sweep';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':'Subir golpe grabado';
+  $('m-sweep').hidden=S.mode!=='sweep';$('m-lvl').hidden=S.mode==='clap';$('m-noise').hidden=S.mode!=='noise';$('m-clap').hidden=S.mode!=='clap';$('rec').textContent=S.mode==='sweep'?'Medir punto (≈ 9 s)':S.mode==='noise'?'Medir con ruido (≈ 9 s)':'Grabar golpe (6 s)';
+  $('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode==='clap';$('play').textContent=S.mode==='noise'?'Reproducir ruido rosa cortado':'Solo reproducir barrido';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':S.mode==='noise'?'Subir ruido grabado':'Subir golpe grabado';
   $('chips').innerHTML=BL.map((b,i)=>`<button type="button" data-b="${i}" class="${i==S.band?'on':''}">${b} Hz</button>`).join('');
   B.forEach((f,i)=>{const r=M&&M[i];$('q'+i).textContent=r&&r.rt?(r.met+' · rango '+Math.round(r.dr)+' dB'):r?'sin dato':''});
   drawEdc();
@@ -415,7 +448,7 @@ document.querySelectorAll('[data-k]').forEach(el=>{el.value=(el.id.startsWith('m
   el.addEventListener('input',()=>{const k=el.dataset.k,v=el.tagName==='SELECT'&&k==='uso'?el.value:parseFloat(el.value);if(k==='uso'||(isFinite(v)&&v>=0)){S[k]=k==='uso'?v:(['L','W','H','cajas','caja','dist','fm'].includes(k)?Math.max(k==='cajas'?1:0.5,v):v);renderAll()}})});
 document.querySelectorAll('[data-rt]').forEach(el=>el.addEventListener('input',()=>{const v=parseFloat(el.value);if(isFinite(v)&&v>0.05){S.rt[+el.dataset.rt]=v;S.src='manual';renderAll()}}));
 $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(b){S.band=+b.dataset.b;renderMedir();save()}});
-$('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode!=='sweep';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':'Subir golpe grabado';save()});
+$('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode==='clap';$('play').textContent=S.mode==='noise'?'Reproducir ruido rosa cortado':'Solo reproducir barrido';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':S.mode==='noise'?'Subir ruido grabado':'Subir golpe grabado';save()});
 $('dev').addEventListener('change',e=>{S.dev=e.target.value;save()});
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{S.mode=b.dataset.mode;renderMedir();save()}));
 $('pts').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.pts.splice(+b.dataset.del,1);if(S.pts.length)avgPts();else{S.rt=def.rt.slice();S.src='ejemplo'}syncRt();renderAll()});
@@ -427,8 +460,8 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
   `Line array: ${S.cajas} cajas de ${S.caja} cm (${nf(Lr,2)} m) controlan hasta ${nf(C/Lr,0)} Hz. Para ${S.fm} Hz hacen falta ${need}.`,
   mats.length?`Tratamiento propuesto: ${mats.join(', ')} → la sala pasa de ${nf(mid(S.rt),2)} s a ${nf(mid(a),2)} s.`:'','','Medido con F-26 Sala.'].filter((l,i,arr)=>l!==''||arr[i-1]!=='').join('\n')}
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
-$('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20)),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
-  msg('El barrido sale en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando el barrido…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 6 s más de silencio, para la grabación y súbela con «Subir barrido grabado».');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
+$('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const g=Math.pow(10,S.lvl/20),sw=S.mode==='noise'?(o=>({out:o,N:o.length}))(pink(ac.sampleRate,g,4)):sweep(ac.sampleRate,g),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
+  const nm=S.mode==='noise'?'el ruido':'el barrido';msg('Sale '+nm+' en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando '+nm+'…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 4 a 6 s más de silencio, para la grabación y súbela.');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
 $('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,LAST.fs,true);v.setUint32(28,LAST.fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
   for(let i=0;i<n;i++)v.setFloat32(44+i*4,x[i],true);
