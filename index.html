@@ -228,7 +228,7 @@ function decay(y,fs){
   const E=new Float64Array(len);let acc=0;for(let i=T-1;i>=p;i--){acc+=Math.max(0,y[i]*y[i]-ns);E[i-p]=acc}
   const E0=E[0]||1e-20,st=Math.max(1,Math.round(fs*0.002)),pts=[];
   for(let i=0;i<len;i+=st)pts.push([i/fs,10*Math.log10(Math.max(E[i],1e-30)/E0)]);
-  const fit=(a,b)=>{if(!pts.some(q=>q[1]<=b))return null;const s=pts.filter(q=>q[1]<=a&&q[1]>=b);if(s.length<5)return null;let sx=0,sy=0,sxx=0,sxy=0;for(const[x,v]of s){sx+=x;sy+=v;sxx+=x*x;sxy+=x*v}const k=s.length,sl=(k*sxy-sx*sy)/(k*sxx-sx*sx);if(!(sl<0))return null;return {rt:-60/sl,sl,ic:(sy-sl*sx)/k,a,b}};
+  const fit=(a,b)=>{if(!pts.some(q=>q[1]<=b))return null;const s=pts.filter(q=>q[1]<=a&&q[1]>=b);if(s.length<5)return null;let sx=0,sy=0,sxx=0,sxy=0;for(const[x,v]of s){sx+=x;sy+=v;sxx+=x*x;sxy+=x*v}let syy=0;for(const[,v]of s)syy+=v*v;const k=s.length,sl=(k*sxy-sx*sy)/(k*sxx-sx*sx),rr=(k*sxy-sx*sy)/Math.sqrt((k*sxx-sx*sx)*(k*syy-sy*sy));if(!(sl<0)||!(rr<-0.99))return null;return {rt:-60/sl,sl,ic:(sy-sl*sx)/k,a,b}};
   let f=fit(-5,-25),met='T20';if(!f){f=fit(-5,-15);met='T10'}
   const s0=Math.max(0,p-Math.round(fs*0.002)),i50=Math.min(T,p+Math.round(fs*0.05)),i80=Math.min(T,p+Math.round(fs*0.08));let e50=0,e80=0,et=0;
   for(let i=s0;i<T;i++){const e=y[i]*y[i];et+=e;if(i<i50)e50+=e;if(i<i80)e80+=e}
@@ -247,14 +247,17 @@ function irFrom(rec,inv,fs,tail){const ir=conv(rec,inv);let p=0,m=0;for(let i=0;
   const x=ir.slice(Math.max(0,p-Math.round(fs*0.01)),Math.min(ir.length,p+Math.round(fs*tail*0.95)));for(let i=0;i<x.length;i++)x[i]/=m;return x}
 function run(x,fs,kind){
   const all=decay(x,fs);
+  if(kind==='Barrido'&&all.err){msg('Sin reverberación medible. Si estás en lazo (salida → entrada de la UMC), esto es lo correcto: la cadena está limpia y lista para medir salas.');M=null;drawEdc();return}
   if(all.err){msg('No encontré la cola de la sala: el golpe quedó '+all.err+'. Deja silencio después del golpe.',1);return}
   M=B.map(f=>decay(biq(biq(x,fs,f),fs,f),fs));
   const g=r=>r&&!r.err;
   const pt={k:kind,rt:M.map(r=>g(r)&&r.rt>0.1&&r.rt<12?Math.round(r.rt*100)/100:null),c50:M.map(r=>g(r)&&r.c50!=null?Math.round(r.c50*10)/10:null),c80:M.map(r=>g(r)&&r.c80!=null?Math.round(r.c80*10)/10:null),dr:M.map(r=>g(r)?Math.round(r.dr):null)};
   const ok=pt.rt.filter(v=>v).length;
+  if(!ok&&kind==='Barrido'&&all.dr>40){msg('Sin reverberación medible. Si estás en lazo (salida → entrada de la UMC), esto es lo correcto: la cadena está limpia y lista para medir salas.');M=null;drawEdc();return}
   if(!ok){msg(kind==='Barrido'?'El barrido llegó muy bajo sobre el ruido. Sube el PA o la ganancia de la UMC.':'El golpe no tuvo suficiente fuerza sobre el ruido. Prueba con un globo.',1);drawEdc();return}
   S.pts.push(pt);avgPts();
-  const weak=pt.dr.filter(v=>v!=null&&v<35).length;
+  const weak=pt.dr.filter(v=>v!=null&&v<35).length,rv=pt.rt.filter(v=>v);
+  if(rv.length>1&&Math.max(...rv)/Math.min(...rv)>3){S.pts.pop();avgPts();msg('Resultado sospechoso: las bandas no cuadran entre sí ('+nf(Math.min(...rv),2)+' a '+nf(Math.max(...rv),2)+' s). No lo guardé. Repite el punto con el salón en silencio.',1);syncRt();renderAll();return}
   msg('Punto '+S.pts.length+' listo: '+ok+' de 6 bandas.'+(weak?' Poco rango en '+weak+' banda(s): '+(kind==='Barrido'?'sube el nivel.':'un globo da más rango.'):'')+(S.pts.length<3?' Mide otro punto para el promedio.':''));
   syncRt();renderAll();
 }
@@ -266,11 +269,16 @@ async function getMic(){const c={echoCancellation:false,noiseSuppression:false,a
   const st=await navigator.mediaDevices.getUserMedia({audio:c});listDevs();return st}
 async function listDevs(){try{const d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='audioinput'&&x.deviceId&&x.deviceId!=='default');const sel=$('dev');
   sel.innerHTML='<option value="">Predeterminada (la UMC si está conectada)</option>';d.forEach((x,i)=>{const o=document.createElement('option');o.value=x.deviceId;o.textContent=x.label||('Entrada '+(i+1));sel.appendChild(o)});sel.value=S.dev;if(sel.value!==S.dev){S.dev='';sel.value=''}}catch(e){}}
-async function capture(secs,onStart){const st=await getMic(),ac=new AC();if(ac.state==='suspended')await ac.resume();
-  const src=ac.createMediaStreamSource(st),sp=ac.createScriptProcessor(4096,1,1),buf=[];sp.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-  src.connect(sp);sp.connect(ac.destination);if(onStart)onStart(ac);
-  await new Promise(r=>setTimeout(r,secs*1000));sp.disconnect();src.disconnect();st.getTracks().forEach(t=>t.stop());
-  const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}const fs=ac.sampleRate;ac.close();return {x,fs}}
+const WK='class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b);this.b=new Float32Array(4096);this.n=0}}}return true}}registerProcessor("f26rec",R)';
+async function capture(secs,onStart){const st=await getMic(),ac=new AC({latencyHint:'playback'});if(ac.state==='suspended')await ac.resume();
+  const src=ac.createMediaStreamSource(st),buf=[];let node,wk=false;
+  try{const u=URL.createObjectURL(new Blob([WK],{type:'text/javascript'}));await ac.audioWorklet.addModule(u);node=new AudioWorkletNode(ac,'f26rec',{numberOfInputs:1,numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});node.port.onmessage=e=>buf.push(e.data);src.connect(node);wk=true}
+  catch(e){node=ac.createScriptProcessor(16384,1,1);node.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ac.destination)}
+  const t0=ac.currentTime;if(onStart)onStart(ac);
+  await new Promise(r=>setTimeout(r,secs*1000));const el=ac.currentTime-t0;
+  src.disconnect();node.disconnect();st.getTracks().forEach(t=>t.stop());
+  const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}const fs=ac.sampleRate;ac.close();
+  const lost=Math.max(0,1-n/((el-(wk?0.1:0.4))*fs));return {x,fs,lost}}
 const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>m)m=a}return m};
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
@@ -279,7 +287,8 @@ $('rec').addEventListener('click',async()=>{
       let sw=null;const tail=4,pre=0.4;
       const r=await capture(pre+4+tail+0.3,ac=>{sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20));const b=ac.createBuffer(1,sw.N,ac.sampleRate);b.copyToChannel(sw.out,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+pre);msg('Midiendo… silencio en el salón')});
       const pk=peakOf(r.x);
-      if(pk<0.003){msg('El barrido no llegó al micrófono. Revisa el phantom, la ganancia y que el teléfono salga por la UMC.',1)}
+      if(r.lost>0.01){msg('Se perdieron pedazos del audio mientras grababa ('+Math.round(r.lost*100)+'%). Cierra otras apps, deja la pantalla quieta y repite el punto.',1)}
+      else if(pk<0.003){msg('El barrido no llegó al micrófono. Revisa el phantom, la ganancia y que el teléfono salga por la UMC.',1)}
       else{if(pk>0.98)msg('Saturó la entrada: baja la ganancia de la UMC y repite.',1);msg('Calculando…');await new Promise(r=>setTimeout(r,30));
         run(irFrom(r.x,sw.inv,r.fs,tail),r.fs,'Barrido');if(pk>0.98)msg($('msg').textContent+' Ojo: la entrada saturó, repite este punto con menos ganancia.',1)}
     }else{
