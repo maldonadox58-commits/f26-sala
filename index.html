@@ -195,6 +195,18 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
     </div>
     <div class="fig tall" id="arfig"><svg id="arr" aria-label="Array junto a la onda a escala"></svg></div>
   </div>
+  <h3>Ángulos del array</h3>
+  <div class="form">
+    <div><label for="hcol">Altura de la caja de arriba (m)</label><input id="hcol" data-k="hcol" type="number" min="1" step="0.1" inputmode="decimal"></div>
+    <div><label for="d1">Primera fila (m)</label><input id="d1" data-k="d1" type="number" min="0.5" step="0.5" inputmode="decimal"></div>
+    <div><label for="dist2">Última fila (m)</label><input id="dist2" data-k="dist" type="number" min="3" step="1" inputmode="decimal"></div>
+    <div><label for="oido">Público</label><select id="oido" data-k="oido"><option value="1.6">De pie (oído a 1.6 m)</option><option value="1.2">Sentado (oído a 1.2 m)</option></select></div>
+    <div><label for="smax">Ángulo máximo entre cajas</label><select id="smax" data-k="smax"><option value="5">5°</option><option value="7.5">7.5°</option><option value="10">10°</option><option value="15">15°</option></select></div>
+  </div>
+  <div class="fig" id="angfig" style="min-height:260px"><svg id="ang" aria-label="Vista de lado del array y su cobertura"></svg></div>
+  <div class="scroll"><table><thead><tr><th>Caja</th><th>Apunta a</th><th>Inclinación ↓</th><th>Entre cajas</th></tr></thead><tbody id="angtb"></tbody></table></div>
+  <p id="angtxt"></p>
+  <p class="note">Cálculo orientativo: reparte las cajas para que el fondo reciba más cajas que el frente (forma de J). Los ángulos reales dependen de los que permita el herraje de tus cajas; confírmalos con el software del fabricante o EASE Focus.</p>
   <h3>Cajas por frecuencia</h3>
   <div class="scroll"><table><thead><tr><th>Frecuencia</th><th>Onda</th><th>Cajas</th><th>Con tu array</th></tr></thead><tbody id="artb"></tbody></table></div>
   <p class="note">Regla de trabajo: el array controla la dispersión vertical cuando mide por lo menos una onda. Por debajo de esa frecuencia el sonido se abre hacia arriba, abajo y atrás.</p>
@@ -224,7 +236,7 @@ const B=[125,250,500,1000,2000,4000],BL=['125','250','500','1k','2k','4k'],C=343
 const USO={pa:['Eventos con PA (orquesta, fiestas)',V=>0.32*Math.log10(V)-0.17],voz:['Palabra (iglesia, conferencias)',V=>0.37*Math.log10(V)-0.14],mus:['Música acústica o coro',V=>0.45*Math.log10(V)+0.07],disco:['Discoteca o club',V=>Math.max(0.4,0.26*Math.log10(V)-0.14)]};
 const MAT={pers:['Público de pie','personas','por persona',[0.15,0.3,0.45,0.5,0.55,0.55]],cort:['Cortina pesada plisada','m²','separada de la pared',[0.14,0.35,0.55,0.72,0.7,0.65]],p5:['Panel de lana mineral 5 cm','m²','pegado a la pared',[0.2,0.65,0.95,1,0.95,0.9]],p10:['Panel 10 cm con cámara','m²','ataca también los graves',[0.6,0.95,1,1,1,0.95]],alf:['Alfombra en el piso','m²','',[0.08,0.24,0.57,0.69,0.71,0.73]]};
 const FM=[63,80,100,125,160,200,250];
-const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0,play:'same',ext:false};
+const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,hcol:7,d1:3,oido:'1.6',smax:'10',band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0,play:'same',ext:false};
 let S;try{S=Object.assign({},def,JSON.parse(localStorage.getItem('f26sala')||'{}'))}catch(e){S=Object.assign({},def)}
 const save=()=>{try{localStorage.setItem('f26sala',JSON.stringify(S))}catch(e){}};
 const $=id=>document.getElementById(id);
@@ -429,8 +441,31 @@ function renderArray(){
   const d1=4,d2=Math.max(5,+S.dist||25),r=ure(2000),la=lvl(d1,r)-lvl(d2,r),lp=20*Math.log10(d2/d1);
   $('arthrow').textContent=`A 2 kHz se comporta como línea hasta unos ${nf(r,0)} m. Del frente (4 m) a la última fila (${nf(d2,0)} m) pierde ${nf(la,1)} dB, contra ${nf(lp,1)} dB de una caja normal.`;
   $('artb').innerHTML=FM.concat([315,500]).map(f=>{const lam=C/f,n=Math.ceil(lam/h-1e-9),ok=n<=S.cajas;return `<tr><td>${f} Hz</td><td>${nf(lam,2)} m</td><td>${n}</td><td class="${ok?'good':'bad'}">${ok?'Controlado':'Se escapa'}</td></tr>`}).join('');
-  drawArr();
+  drawArr();renderAng();
 }
+function angles(){
+  const n=S.cajas,h=S.caja/100,ear=+S.oido||1.6,d1=Math.max(0.5,+S.d1||3),dN=Math.max(d1+1,+S.dist||25),top=Math.max(ear+0.5,+S.hcol||7),mx=+S.smax||10;
+  const build=pw=>{const R=[];for(let i=0;i<n;i++){const yc=top-(i+0.5)*h,d=n>1?dN*Math.pow(d1/dN,Math.pow(i/(n-1),pw)):(d1+dN)/2;R.push({i,yc,d,th:Math.atan2(yc-ear,d)*180/Math.PI,sp:0})}
+    for(let i=1;i<n;i++){let sp=R[i].th-R[i-1].th;sp=Math.max(0,Math.min(mx,sp));R[i].sp=sp;R[i].th=R[i-1].th+sp}
+    R.forEach(r=>{r.d=(r.yc-ear)/Math.tan(Math.max(0.2,r.th)*Math.PI/180)});return R};
+  const lvl=(R,x)=>{let I=0;const def=n>1?Math.max(2.5,R[1].sp):20;for(const r of R){const dy=r.yc-ear,ang=Math.atan2(dy,x)*180/Math.PI,hw=r.i?Math.max(2.5,r.sp):def,gg=Math.pow(10,-0.6*Math.pow((ang-r.th)/hw,2));I+=gg*gg/(x*x+dy*dy)}return 10*Math.log10(I)};
+  const rows=[0,0.25,0.5,0.75,1].map(t=>d1+(dN-d1)*t);let best=null;
+  for(let pw=1;pw<=4.01;pw+=0.25){const R=build(pw),L=rows.map(x=>lvl(R,x)),spd=Math.max(...L)-Math.min(...L);if(!best||spd<best.spd)best={R,L,spd}}
+  const ref=Math.max(...best.L);
+  return {R:best.R,ear,d1,dN,top,h,lv:[best.L[0],best.L[2],best.L[4]].map(v=>v-ref)}}
+function renderAng(){const a=angles();
+  $('angtb').innerHTML=a.R.map(r=>`<tr><td>${r.i+1}${r.i===0?' (arriba)':r.i===a.R.length-1?' (abajo)':''}</td><td>${nf(r.d,1)} m</td><td>${nf(r.th,1)}°</td><td>${r.i===0?'–':nf(r.sp,1)+'°'}</td></tr>`).join('');
+  const sp=a.lv[0]-a.lv[2];
+  $('angtxt').textContent=`Inclina el bumper ${nf(a.R[0].th,1)}° hacia abajo. Nivel estimado: primera fila ${nf(a.lv[0],1)} dB, centro ${nf(a.lv[1],1)} dB, última fila ${nf(a.lv[2],1)} dB.`+(Math.abs(sp)>6?(sp>0?' El frente queda mucho más fuerte: abre menos los ángulos de abajo, sube el array o agrega front fills.':' El fondo queda más fuerte que el frente: abre más las cajas de abajo.'):' Reparto parejo, dentro de 6 dB.');
+  drawAng()}
+function drawAng(){const s=$('ang'),W=s.clientWidth,H=s.clientHeight;if(!W)return;const a=angles(),pl=W<520?16:40,pr=16,pt=20,pb=36,k=(W-pl-pr)/(a.dN*1.05),ex=Math.min(3,Math.max(1,(H-pt-pb)/(a.top*1.15*k))),X=x=>pl+x*k,Y=y=>H-pb-y*k*ex;
+  let g=`<line x1="${X(0)}" x2="${X(a.dN*1.03)}" y1="${Y(0)}" y2="${Y(0)}" stroke="#8a929b"/><rect x="${X(a.d1)}" y="${Y(a.ear)}" width="${X(a.dN)-X(a.d1)}" height="${Y(0)-Y(a.ear)}" fill="var(--cy)" fill-opacity=".12"/><line x1="${X(a.d1)}" x2="${X(a.dN)}" y1="${Y(a.ear)}" y2="${Y(a.ear)}" stroke="var(--cy)" stroke-dasharray="4 4"/>`;
+  g+=`<text x="${X(a.d1)}" y="${H-14}" font-size="12" fill="#8a929b" text-anchor="middle">${nf(a.d1,0)} m</text><text x="${X(a.dN)}" y="${H-14}" font-size="12" fill="#8a929b" text-anchor="end">${nf(a.dN,0)} m</text><text x="${(X(a.d1)+X(a.dN))/2}" y="${Y(a.ear)-6}" font-size="12" fill="var(--cy)" text-anchor="middle">público</text>`;
+  a.R.forEach(r=>{const x0=X(0.05),y0=Y(r.yc);g+=`<line x1="${x0}" y1="${y0}" x2="${X(r.d)}" y2="${Y(a.ear)}" stroke="var(--red)" stroke-opacity=".55" stroke-width="1.5"/>`});
+  a.R.forEach(r=>{const y0=Y(r.yc+a.h/2),hh=Math.max(4,Y(r.yc-a.h/2)-y0-1);g+=`<rect x="${X(0)-6}" y="${y0}" width="14" height="${hh}" rx="2" fill="#2b3036" transform="rotate(${Math.atan(Math.tan(r.th*Math.PI/180)*ex)*180/Math.PI} ${X(0)+1} ${y0+hh/2})"/>`});
+  g+=`<text x="${X(0)+14}" y="${Y(a.top)-6}" font-size="12" font-weight="600" fill="currentColor">${nf(a.top,1)} m</text>`;
+  if(ex>1.05)g+=`<text x="${W-pr}" y="${pt}" font-size="12" fill="#8a929b" text-anchor="end">altura exagerada ×${nf(ex,1)}</text>`;
+  s.innerHTML=g}
 function drawArr(){
   const s=$('arr'),W=s.clientWidth,H=s.clientHeight;if(!W)return;
   const h=S.caja/100,L=S.cajas*h,lam=C/S.fm,top=34,bot=40,sc=(H-top-bot)/Math.max(L,lam),bw=Math.min(90,W*0.2),ax=W*0.3-bw/2,wx=W*0.66;
@@ -454,7 +489,7 @@ function renderMejora(){
   const V=vol(),need=r1>m*1.05?0.161*V*(1/m-1/r1)/((MAT.p5[3][2]+MAT.p5[3][3])/2):0;
   $('mjtxt').textContent=need>0?`Para llegar a la meta de ${nf(m,2)} s faltan unos ${nf(need,0)} m² más de panel de 5 cm (o el equivalente en cortina o público).`+(a[0]>m*1.45?' Los graves siguen largos: ahí funciona el panel de 10 cm con cámara, no la cortina.':''):(r1<m*0.8?`Te pasaste: con ${nf(r1,2)} s la sala queda seca para ${USO[S.uso][0].charAt(0).toLowerCase()+USO[S.uso][0].slice(1)}. Quita material hasta acercarte a ${nf(m,2)} s.`:'Con estos cambios la sala llega a la meta en los medios.');
 }
-function renderAll(){renderMedir();renderSala();renderArray();renderMejora();save()}
+function renderAll(){document.querySelectorAll('[data-k="dist"]').forEach(e=>{if(e!==document.activeElement)e.value=S.dist});renderMedir();renderSala();renderArray();renderMejora();save()}
 
 /* ---------- montaje ---------- */
 $('bands').innerHTML=BL.map((b,i)=>`<div><label for="rt${i}">${b} Hz</label><input id="rt${i}" type="number" inputmode="decimal" step="0.05" min="0.1" data-rt="${i}"><div class="q" id="q${i}"></div></div>`).join('');
@@ -464,7 +499,7 @@ $('mats').innerHTML=Object.entries(MAT).map(([k,v])=>`<div class="mat"><label fo
 function syncRt(){S.rt.forEach((t,i)=>$('rt'+i).value=t)}
 syncRt();
 document.querySelectorAll('[data-k]').forEach(el=>{el.value=(el.id.startsWith('m-')&&!S[el.dataset.k])?'':S[el.dataset.k];
-  el.addEventListener('input',()=>{const k=el.dataset.k,v=el.tagName==='SELECT'&&k==='uso'?el.value:parseFloat(el.value);if(k==='uso'||(isFinite(v)&&v>=0)){S[k]=k==='uso'?v:(['L','W','H','cajas','caja','dist','fm'].includes(k)?Math.max(k==='cajas'?1:0.5,v):v);renderAll()}})});
+  el.addEventListener('input',()=>{const k=el.dataset.k,v=el.tagName==='SELECT'&&k==='uso'?el.value:parseFloat(el.value);if(k==='uso'||(isFinite(v)&&v>=0)){S[k]=k==='uso'?v:(['L','W','H','cajas','caja','dist','fm','hcol','d1'].includes(k)?Math.max(k==='cajas'?1:0.5,v):v);renderAll()}})});
 document.querySelectorAll('[data-rt]').forEach(el=>el.addEventListener('input',()=>{const v=parseFloat(el.value);if(isFinite(v)&&v>0.05){S.rt[+el.dataset.rt]=v;S.src='manual';renderAll()}}));
 $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(b){S.band=+b.dataset.b;renderMedir();save()}});
 $('srsel').value=String(S.sr||0);if($('srsel').value==='')$('srsel').value='0';$('srsel').addEventListener('change',e=>{S.sr=+e.target.value;S.play='same';save();msg(S.sr?'La app va a trabajar a '+S.sr/1000+' kHz.':'Usa «Diagnóstico de entrada» para elegir la frecuencia.')});
@@ -503,7 +538,7 @@ $('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length
 const tabs=['medir','sala','array','mejora'];
 function route(){const t=tabs.includes(location.hash.slice(1))?location.hash.slice(1):'medir';tabs.forEach(x=>{$('p-'+x).classList.toggle('on',x===t);document.querySelector(`[data-t="${x}"]`).classList.toggle('on',x===t)});requestAnimationFrame(()=>{drawEdc();drawModes();drawArr()})}
 window.addEventListener('hashchange',route);
-const ro=new ResizeObserver(()=>{drawEdc();drawModes();drawArr()});['edcfig','modfig','arfig'].forEach(id=>ro.observe($(id)));
+const ro=new ResizeObserver(()=>{drawEdc();drawModes();drawArr();drawAng()});['edcfig','modfig','arfig','angfig'].forEach(id=>ro.observe($(id)));
 if(S.pts.length)avgPts();syncRt();route();renderAll();
 }
 </script>
