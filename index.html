@@ -131,7 +131,7 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
       </div>
       <p id="msg" class="msg" role="status"></p>
       <div id="pts"></div>
-      <div class="btns" style="margin-top:12px"><button id="copy" type="button">Copiar informe</button><button id="clr" type="button">Borrar puntos</button></div>
+      <div class="btns" style="margin-top:12px"><button id="copy" type="button">Copiar informe</button><button id="clr" type="button">Borrar puntos</button><button id="wav" type="button" hidden>Guardar grabación (WAV)</button></div>
       <div id="repbox" hidden><p class="note">Copia el texto a mano:</p><textarea id="rep" readonly></textarea></div>
       <p class="note">En la vista de Claude el micrófono está bloqueado: ahí solo sirve «Subir golpe grabado». Para medir con el barrido, abre la app desde tu GitHub Pages o Termux.</p>
     </div>
@@ -214,7 +214,7 @@ let S;try{S=Object.assign({},def,JSON.parse(localStorage.getItem('f26sala')||'{}
 const save=()=>{try{localStorage.setItem('f26sala',JSON.stringify(S))}catch(e){}};
 const $=id=>document.getElementById(id);
 const nf=(x,d=1)=>Number(x).toLocaleString('es-DO',{minimumFractionDigits:d,maximumFractionDigits:d});
-let M=null;
+let M=null,LAST=null;
 
 /* ---------- análisis ---------- */
 function biq(x,fs,f){const w=2*Math.PI*f/fs,sn=Math.sin(w),cs=Math.cos(w),al=sn*Math.sinh(Math.LN2/2*w/sn),a0=1+al,b0=al/a0,b2=-al/a0,a1=-2*cs/a0,a2=(1-al)/a0;const y=new Float32Array(x.length);let x1=0,x2=0,y1=0,y2=0;for(let i=0;i<x.length;i++){const v=x[i],o=b0*v+b2*x2-a1*y1-a2*y2;x2=x1;x1=v;y2=y1;y1=o;y[i]=o}return y}
@@ -286,6 +286,7 @@ $('rec').addEventListener('click',async()=>{
     if(S.mode==='sweep'){
       let sw=null;const tail=4,pre=0.4;
       const r=await capture(pre+4+tail+0.3,ac=>{sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20));const b=ac.createBuffer(1,sw.N,ac.sampleRate);b.copyToChannel(sw.out,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+pre);msg('Midiendo… silencio en el salón')});
+      LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       const pk=peakOf(r.x);
       if(r.lost>0.01){msg('Se perdieron pedazos del audio mientras grababa ('+Math.round(r.lost*100)+'%). Cierra otras apps, deja la pantalla quieta y repite el punto.',1)}
       else if(pk<0.003){msg('El barrido no llegó al micrófono. Revisa el phantom, la ganancia y que el teléfono salga por la UMC.',1)}
@@ -420,6 +421,10 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
   `Line array: ${S.cajas} cajas de ${S.caja} cm (${nf(Lr,2)} m) controlan hasta ${nf(C/Lr,0)} Hz. Para ${S.fm} Hz hacen falta ${need}.`,
   mats.length?`Tratamiento propuesto: ${mats.join(', ')} → la sala pasa de ${nf(mid(S.rt),2)} s a ${nf(mid(a),2)} s.`:'','','Medido con F-26 Sala.'].filter((l,i,arr)=>l!==''||arr[i-1]!=='').join('\n')}
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
+$('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,LAST.fs,true);v.setUint32(28,LAST.fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
+  for(let i=0;i<n;i++)v.setFloat32(44+i*4,x[i],true);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));a.download='f26-barrido_'+LAST.fs+'Hz_'+LAST.lvl+'dBFS.wav';document.body.appendChild(a);a.click();a.remove();msg('Grabación guardada en Descargas. Mándasela a Claude para analizarla.')});
 const tabs=['medir','sala','array','mejora'];
 function route(){const t=tabs.includes(location.hash.slice(1))?location.hash.slice(1):'medir';tabs.forEach(x=>{$('p-'+x).classList.toggle('on',x===t);document.querySelector(`[data-t="${x}"]`).classList.toggle('on',x===t)});requestAnimationFrame(()=>{drawEdc();drawModes();drawArr()})}
 window.addEventListener('hashchange',route);
