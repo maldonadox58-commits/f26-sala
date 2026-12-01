@@ -309,8 +309,8 @@ async function capture(secs,onStart,force){const want=force||S.sr||0,st=await ge
   await new Promise(r=>setTimeout(r,secs*1000));const el=ac.currentTime-t0;
   src.disconnect();node.disconnect();st.getTracks().forEach(t=>t.stop());
   const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}const fs=ac.sampleRate;ac.close();
-  const lost=Math.max(1-n/((el-(wk?0.1:0.4))*fs),gaps(x),0);return {x,fs,lost}}
-function gaps(x){const n=x.length;let f0=0;while(f0<n&&x[f0]===0)f0++;let e=n;while(e>f0&&x[e-1]===0)e--;let z=0,run=0;for(let i=f0;i<e;i++){if(x[i]===0)run++;else{if(run>=32)z+=run;run=0}}return z/Math.max(1,e-f0)}
+  const short=1-n/((el-(wk?0.1:0.4))*fs),lost=Math.max(gaps(x),short>0.15?short:0,0);return {x,fs,lost}}
+function gaps(x){const n=x.length;let f0=0;while(f0<n&&x[f0]===0)f0++;f0=Math.min(n,f0+Math.round(n*0.04));let e=n;while(e>f0&&x[e-1]===0)e--;let z=0,run=0;for(let i=f0;i<e;i++){if(x[i]===0)run++;else{if(run>=32)z+=run;run=0}}return z/Math.max(1,e-f0)}
 const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>m)m=a}return m};
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
@@ -465,7 +465,8 @@ $('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;t
   const nm=S.mode==='noise'?'el ruido':'el barrido';msg('Sale '+nm+' en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando '+nm+'…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 4 a 6 s más de silencio, para la grabación y súbela.');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
 $('diag').addEventListener('click',async()=>{const b=$('diag');b.disabled=true;const out=[];let best=0;
   try{let info='';try{const t=(await getMic()).getAudioTracks()[0];const st=t.getSettings();info=(t.label||'entrada')+' · '+(st.sampleRate||'¿?')+' Hz · '+(st.channelCount||'¿?')+' canal(es)';t.stop()}catch(e){}
-    for(const sr of [48000,44100,96000,192000]){msg('Probando '+sr/1000+' kHz… silencio');try{const r=await capture(2.5,null,sr);const g=r.lost;out.push([sr,r.fs,g]);if(g<0.01&&!best)best=sr}catch(e){out.push([sr,0,null])}}
+    for(const sr of [48000,44100,96000,192000]){msg('Probando '+sr/1000+' kHz… silencio');try{const r=await capture(4,null,sr);const g=r.lost;out.push([sr,r.fs,g])}catch(e){out.push([sr,0,null])}}
+    {const ok=out.filter(o=>o[2]!=null&&o[2]<0.01).sort((a,b)=>a[2]-b[2]);best=ok.length?ok[0][0]:0}
     S.sr=best;S.diag=info+' → '+out.map(o=>o[0]/1000+' kHz: '+(o[2]==null?'no abre':Math.round(o[2]*100)+'% perdido')).join(' · ')+(best?' → usa '+best/1000+' kHz':' → ninguna sirve');save();
     $('diagout').innerHTML='<p class="note">'+info.replace(/[&<>"']/g,'')+'</p><table><thead><tr><th>Pedido</th><th>Obtenido</th><th>Audio perdido</th></tr></thead><tbody>'+out.map(o=>`<tr><td>${o[0]/1000} kHz</td><td>${o[1]?o[1]/1000+' kHz':'–'}</td><td class="${o[2]==null?'':o[2]<0.01?'good':'bad'}">${o[2]==null?'no abre':Math.round(o[2]*100)+'%'}</td></tr>`).join('')+'</tbody></table>';
     msg(best?'Listo: la app va a grabar a '+best/1000+' kHz, que no pierde audio. Ya puedes medir con «Medir punto».':'Ninguna frecuencia funcionó en Chrome con esta UMC. Usa la grabación externa.',!best);
