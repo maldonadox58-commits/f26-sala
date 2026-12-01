@@ -127,9 +127,11 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
       </div>
       <div class="btns">
         <button id="rec" class="pri" type="button">Medir punto</button>
-        <label class="btn">Subir golpe grabado<input type="file" id="file" accept="audio/*" hidden></label>
+        <button id="play" type="button">Solo reproducir barrido</button>
+        <label class="btn"><span id="uplbl">Subir grabación</span><input type="file" id="file" accept="audio/*" hidden></label>
       </div>
       <p id="msg" class="msg" role="status"></p>
+      <p class="note" id="exthelp">Si Chrome recibe la UMC a pedazos: abre una app de grabación que grabe la UMC por USB en WAV, empieza a grabar, toca «Solo reproducir barrido», espera 6 s después de que termine, para la grabación y súbela aquí.</p>
       <div id="pts"></div>
       <div class="btns" style="margin-top:12px"><button id="copy" type="button">Copiar informe</button><button id="clr" type="button">Borrar puntos</button><button id="wav" type="button" hidden>Guardar grabación (WAV)</button></div>
       <div id="repbox" hidden><p class="note">Copia el texto a mano:</p><textarea id="rep" readonly></textarea></div>
@@ -270,7 +272,7 @@ async function getMic(){const c={echoCancellation:false,noiseSuppression:false,a
 async function listDevs(){try{const d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='audioinput'&&x.deviceId&&x.deviceId!=='default');const sel=$('dev');
   sel.innerHTML='<option value="">Predeterminada (la UMC si está conectada)</option>';d.forEach((x,i)=>{const o=document.createElement('option');o.value=x.deviceId;o.textContent=x.label||('Entrada '+(i+1));sel.appendChild(o)});sel.value=S.dev;if(sel.value!==S.dev){S.dev='';sel.value=''}}catch(e){}}
 const WK='class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b);this.b=new Float32Array(4096);this.n=0}}}return true}}registerProcessor("f26rec",R)';
-async function capture(secs,onStart){const st=await getMic(),ac=new AC({latencyHint:'playback'});if(ac.state==='suspended')await ac.resume();
+async function capture(secs,onStart){const st=await getMic();let sr=0;try{sr=st.getAudioTracks()[0].getSettings().sampleRate||0}catch(e){}let ac;try{ac=sr?new AC({latencyHint:'playback',sampleRate:sr}):new AC({latencyHint:'playback'})}catch(e){ac=new AC()}if(ac.state==='suspended')await ac.resume();
   const src=ac.createMediaStreamSource(st),buf=[];let node,wk=false;
   try{const u=URL.createObjectURL(new Blob([WK],{type:'text/javascript'}));await ac.audioWorklet.addModule(u);node=new AudioWorkletNode(ac,'f26rec',{numberOfInputs:1,numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});node.port.onmessage=e=>buf.push(e.data);src.connect(node);wk=true}
   catch(e){node=ac.createScriptProcessor(16384,1,1);node.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ac.destination)}
@@ -278,7 +280,8 @@ async function capture(secs,onStart){const st=await getMic(),ac=new AC({latencyH
   await new Promise(r=>setTimeout(r,secs*1000));const el=ac.currentTime-t0;
   src.disconnect();node.disconnect();st.getTracks().forEach(t=>t.stop());
   const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}const fs=ac.sampleRate;ac.close();
-  const lost=Math.max(0,1-n/((el-(wk?0.1:0.4))*fs));return {x,fs,lost}}
+  const lost=Math.max(1-n/((el-(wk?0.1:0.4))*fs),gaps(x),0);return {x,fs,lost}}
+function gaps(x){const n=x.length;let f0=0;while(f0<n&&x[f0]===0)f0++;let e=n;while(e>f0&&x[e-1]===0)e--;let z=0,run=0;for(let i=f0;i<e;i++){if(x[i]===0)run++;else{if(run>=32)z+=run;run=0}}return z/Math.max(1,e-f0)}
 const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>m)m=a}return m};
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
@@ -288,7 +291,7 @@ $('rec').addEventListener('click',async()=>{
       const r=await capture(pre+4+tail+0.3,ac=>{sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20));const b=ac.createBuffer(1,sw.N,ac.sampleRate);b.copyToChannel(sw.out,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+pre);msg('Midiendo… silencio en el salón')});
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       const pk=peakOf(r.x);
-      if(r.lost>0.01){msg('Se perdieron pedazos del audio mientras grababa ('+Math.round(r.lost*100)+'%). Cierra otras apps, deja la pantalla quieta y repite el punto.',1)}
+      if(r.lost>0.01){msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Así no se puede medir. Usa «Solo reproducir barrido» y graba con una app de grabación, luego súbela.',1)}
       else if(pk<0.003){msg('El barrido no llegó al micrófono. Revisa el phantom, la ganancia y que el teléfono salga por la UMC.',1)}
       else{if(pk>0.98)msg('Saturó la entrada: baja la ganancia de la UMC y repite.',1);msg('Calculando…');await new Promise(r=>setTimeout(r,30));
         run(irFrom(r.x,sw.inv,r.fs,tail),r.fs,'Barrido');if(pk>0.98)msg($('msg').textContent+' Ojo: la entrada saturó, repite este punto con menos ganancia.',1)}
@@ -301,7 +304,10 @@ $('rec').addEventListener('click',async()=>{
 });
 $('file').addEventListener('change',async e=>{
   const f=e.target.files[0];if(!f)return;msg('Analizando…');
-  try{const ab=await f.arrayBuffer(),ac=new AC(),au=await ac.decodeAudioData(ab);let x=au.getChannelData(0);if(x.length>au.sampleRate*20)x=x.slice(0,au.sampleRate*20);run(x,au.sampleRate,'Golpe');ac.close()}
+  try{const ab=await f.arrayBuffer(),ac=new AC(),au=await ac.decodeAudioData(ab);let x=au.getChannelData(0);const fs=au.sampleRate;ac.close();
+    const gp=gaps(x);if(gp>0.01){msg('Esa grabación tiene huecos de silencio digital: falta el '+Math.round(gp*100)+'% del audio. Grábala con otra app.',1);e.target.value='';return}
+    if(S.mode==='sweep'){if(x.length>fs*40)x=x.slice(0,fs*40);if(peakOf(x)>0.98)msg('Ojo: la grabación saturó.',1);await new Promise(r=>setTimeout(r,30));run(irFrom(x,sweep(fs,1).inv,fs,4),fs,'Barrido')}
+    else{if(x.length>fs*20)x=x.slice(0,fs*20);run(x,fs,'Golpe')}}
   catch(err){msg('No pude leer ese audio. Prueba con WAV o M4A.',1)}
   e.target.value='';
 });
@@ -324,7 +330,7 @@ function renderMedir(){
   $('pts').innerHTML=S.pts.map((p,i)=>`<div class="pt"><b>Punto ${i+1}</b><span>${p.k} · ${p.rt[2]&&p.rt[3]?nf((p.rt[2]+p.rt[3])/2,2)+' s':'–'}${p.c80[3]!=null?' · C80 '+nf(p.c80[3],1)+' dB':''}${p.dr[3]!=null?' · rango '+p.dr[3]+' dB':''}</span><button type="button" data-del="${i}">Quitar</button></div>`).join('');
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===S.mode));
   $('m-sweep').hidden=S.mode!=='sweep';$('m-clap').hidden=S.mode!=='clap';$('rec').textContent=S.mode==='sweep'?'Medir punto (≈ 9 s)':'Grabar golpe (6 s)';
-  $('lvlv').textContent=S.lvl+' dBFS';
+  $('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode!=='sweep';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':'Subir golpe grabado';
   $('chips').innerHTML=BL.map((b,i)=>`<button type="button" data-b="${i}" class="${i==S.band?'on':''}">${b} Hz</button>`).join('');
   B.forEach((f,i)=>{const r=M&&M[i];$('q'+i).textContent=r&&r.rt?(r.met+' · rango '+Math.round(r.dr)+' dB'):r?'sin dato':''});
   drawEdc();
@@ -409,7 +415,7 @@ document.querySelectorAll('[data-k]').forEach(el=>{el.value=(el.id.startsWith('m
   el.addEventListener('input',()=>{const k=el.dataset.k,v=el.tagName==='SELECT'&&k==='uso'?el.value:parseFloat(el.value);if(k==='uso'||(isFinite(v)&&v>=0)){S[k]=k==='uso'?v:(['L','W','H','cajas','caja','dist','fm'].includes(k)?Math.max(k==='cajas'?1:0.5,v):v);renderAll()}})});
 document.querySelectorAll('[data-rt]').forEach(el=>el.addEventListener('input',()=>{const v=parseFloat(el.value);if(isFinite(v)&&v>0.05){S.rt[+el.dataset.rt]=v;S.src='manual';renderAll()}}));
 $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(b){S.band=+b.dataset.b;renderMedir();save()}});
-$('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';save()});
+$('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode!=='sweep';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':'Subir golpe grabado';save()});
 $('dev').addEventListener('change',e=>{S.dev=e.target.value;save()});
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{S.mode=b.dataset.mode;renderMedir();save()}));
 $('pts').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.pts.splice(+b.dataset.del,1);if(S.pts.length)avgPts();else S.src='manual';syncRt();renderAll()});
@@ -421,6 +427,8 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
   `Line array: ${S.cajas} cajas de ${S.caja} cm (${nf(Lr,2)} m) controlan hasta ${nf(C/Lr,0)} Hz. Para ${S.fm} Hz hacen falta ${need}.`,
   mats.length?`Tratamiento propuesto: ${mats.join(', ')} → la sala pasa de ${nf(mid(S.rt),2)} s a ${nf(mid(a),2)} s.`:'','','Medido con F-26 Sala.'].filter((l,i,arr)=>l!==''||arr[i-1]!=='').join('\n')}
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
+$('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20)),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
+  msg('El barrido sale en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando el barrido…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 6 s más de silencio, para la grabación y súbela con «Subir barrido grabado».');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
 $('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,LAST.fs,true);v.setUint32(28,LAST.fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
   for(let i=0;i<n;i++)v.setFloat32(44+i*4,x[i],true);
