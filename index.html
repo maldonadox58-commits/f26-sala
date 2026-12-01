@@ -321,20 +321,25 @@ function player(st){
   if(st==='el'){const a=new Audio();a.src=wav16(new Float32Array(100),44100,0);a.play().catch(()=>{});
     return {play:async(ac,gen,d)=>{a.src=wav16(gen(ac.sampleRate),ac.sampleRate,d);try{await a.play();return true}catch(e){return false}},close:()=>{a.pause()}}}
   return {play:(ac,gen,d)=>{const o=gen(ac.sampleRate),b=ac.createBuffer(1,o.length,ac.sampleRate);b.copyToChannel(o,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+d);return true},close:()=>{}}}
+async function measure(secs,gen,pre,label){const P=player(S.play);let r=null;
+  try{const t=await getMic(S.sr);t.getTracks().forEach(k=>k.stop());await new Promise(z=>setTimeout(z,300))}catch(e){}
+  for(let i=1;i<=3;i++){r=await capture(secs,ac=>{msg(label+(i>1?' (intento '+i+')':''));return P.play(ac,gen,pre)});if(r.lost<=0.02)break;
+    if(i<3){msg('Se perdió el '+Math.round(r.lost*100)+'% del audio; reabro la UMC y repito…');try{const t=await getMic(S.sr);t.getTracks().forEach(k=>k.stop())}catch(e){}await new Promise(z=>setTimeout(z,600))}}
+  P.close();return r}
 const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>m)m=a}return m};
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
   try{
     if(S.mode==='noise'){
-      const P=player(S.play);const r=await capture(0.4+4+4,ac=>{msg('Sonando el ruido… luego se corta');return P.play(ac,fs=>pink(fs,Math.pow(10,S.lvl/20),4),0.4)});P.close();
+      const r=await measure(0.4+4+4,fs=>pink(fs,Math.pow(10,S.lvl/20),4),0.4,'Sonando el ruido… luego se corta');
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
-      if(r.lost>0.01)msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Usa «Reproducir ruido rosa cortado» con una app de grabación y súbela.',1);else run(r.x,r.fs,'Ruido');
+      if(r.lost>0.02)msg('Después de 3 intentos Chrome sigue recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Usa «Reproducir ruido rosa cortado» con una app de grabación y súbela.',1);else run(r.x,r.fs,'Ruido');
     }else if(S.mode==='sweep'){
-      const tail=4,pre=0.4,P=player(S.play);
-      const r=await capture(pre+4+tail+0.3,ac=>{msg('Midiendo… silencio en el salón');return P.play(ac,fs=>sweep(fs,Math.pow(10,S.lvl/20)).out,pre)});P.close();const sw=sweep(r.fs,1);
+      const tail=4,pre=0.4;
+      const r=await measure(pre+4+tail+0.3,fs=>sweep(fs,Math.pow(10,S.lvl/20)).out,pre,'Midiendo… silencio en el salón');const sw=sweep(r.fs,1);
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       const pk=peakOf(r.x);
-      if(r.lost>0.01){msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Así no se puede medir. Usa «Solo reproducir barrido» y graba con una app de grabación, luego súbela.',1)}
+      if(r.lost>0.02){msg('Después de 3 intentos Chrome sigue recibiendo la UMC a pedazos (se perdió el '+Math.round(r.lost*100)+'%). Así no se puede medir. Usa «Solo reproducir barrido» y graba con una app de grabación, luego súbela.',1)}
       else if(pk<0.003){msg('El barrido no llegó al micrófono. Revisa el phantom, la ganancia y que el teléfono salga por la UMC.',1)}
       else{if(pk>0.98)msg('Saturó la entrada: baja la ganancia de la UMC y repite.',1);msg('Calculando…');await new Promise(r=>setTimeout(r,30));
         run(irFrom(r.x,sw.inv,r.fs,tail),r.fs,'Barrido');if(pk>0.98)msg($('msg').textContent+' Ojo: la entrada saturó, repite este punto con menos ganancia.',1)}
