@@ -418,8 +418,8 @@ $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(
 $('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode!=='sweep';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':'Subir golpe grabado';save()});
 $('dev').addEventListener('change',e=>{S.dev=e.target.value;save()});
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{S.mode=b.dataset.mode;renderMedir();save()}));
-$('pts').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.pts.splice(+b.dataset.del,1);if(S.pts.length)avgPts();else S.src='manual';syncRt();renderAll()});
-$('clr').addEventListener('click',()=>{S.pts=[];M=null;if(S.src==='medido')S.src='manual';msg('Puntos borrados.');renderAll()});
+$('pts').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(!b)return;S.pts.splice(+b.dataset.del,1);if(S.pts.length)avgPts();else{S.rt=def.rt.slice();S.src='ejemplo'}syncRt();renderAll()});
+$('clr').addEventListener('click',()=>{S.pts=[];M=null;S.rt=def.rt.slice();S.src='ejemplo';syncRt();msg('Puntos borrados. Los valores volvieron a los de ejemplo.');renderAll()});
 function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=avgK('c50'),c8=avgK('c80'),need=Math.ceil(C/S.fm/h-1e-9),mats=Object.entries(MAT).filter(([k])=>+S[k]>0).map(([k,v])=>v[0]+': '+S[k]+' '+v[1]);
   return ['F-26 Sala · informe de la sala','',`Sala: ${S.L} × ${S.W} × ${S.H} m (${nf(V,0)} m³) · uso: ${USO[S.uso][0]}`,`Medición: ${S.pts.length?S.pts.length+' punto(s), '+[...new Set(S.pts.map(p=>p.k))].join(' y ').toLowerCase():S.src==='manual'?'valores escritos a mano':'valores de ejemplo'}`,'',
   'RT60 por banda: '+S.rt.map((t,i)=>BL[i]+' Hz '+nf(t,2)+' s').join(' · '),`Ahora en 500 Hz–1 kHz: ${nf(mid(S.rt),2)} s · meta: ${nf(m,2)} s`,
