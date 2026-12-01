@@ -142,7 +142,8 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
       <p id="msg" class="msg" role="status"></p>
       <p class="note" id="exthelp">Si Chrome recibe la UMC a pedazos: abre una app de grabación que grabe la UMC por USB en WAV, empieza a grabar, toca «Solo reproducir barrido», espera 6 s después de que termine, para la grabación y súbela aquí.</p>
       <div id="pts"></div>
-      <div class="btns" style="margin-top:12px"><button id="copy" type="button">Copiar informe</button><button id="clr" type="button">Borrar puntos</button><button id="wav" type="button" hidden>Guardar grabación (WAV)</button></div>
+      <div class="btns" style="margin-top:12px"><button id="copy" type="button">Copiar informe</button><button id="clr" type="button">Borrar puntos</button><button id="wav" type="button" hidden>Guardar grabación (WAV)</button><button id="diag" type="button">Diagnóstico de entrada</button></div>
+      <div id="diagout"></div>
       <div id="repbox" hidden><p class="note">Copia el texto a mano:</p><textarea id="rep" readonly></textarea></div>
       <p class="note">En la vista de Claude el micrófono está bloqueado: ahí solo sirve «Subir golpe grabado». Para medir con el barrido, abre la app desde tu GitHub Pages o Termux.</p>
     </div>
@@ -220,7 +221,7 @@ const B=[125,250,500,1000,2000,4000],BL=['125','250','500','1k','2k','4k'],C=343
 const USO={pa:['Eventos con PA (orquesta, fiestas)',V=>0.32*Math.log10(V)-0.17],voz:['Palabra (iglesia, conferencias)',V=>0.37*Math.log10(V)-0.14],mus:['Música acústica o coro',V=>0.45*Math.log10(V)+0.07],disco:['Discoteca o club',V=>Math.max(0.4,0.26*Math.log10(V)-0.14)]};
 const MAT={pers:['Público de pie','personas','por persona',[0.15,0.3,0.45,0.5,0.55,0.55]],cort:['Cortina pesada plisada','m²','separada de la pared',[0.14,0.35,0.55,0.72,0.7,0.65]],p5:['Panel de lana mineral 5 cm','m²','pegado a la pared',[0.2,0.65,0.95,1,0.95,0.9]],p10:['Panel 10 cm con cámara','m²','ataca también los graves',[0.6,0.95,1,1,1,0.95]],alf:['Alfombra en el piso','m²','',[0.08,0.24,0.57,0.69,0.71,0.73]]};
 const FM=[63,80,100,125,160,200,250];
-const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[]};
+const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0};
 let S;try{S=Object.assign({},def,JSON.parse(localStorage.getItem('f26sala')||'{}'))}catch(e){S=Object.assign({},def)}
 const save=()=>{try{localStorage.setItem('f26sala',JSON.stringify(S))}catch(e){}};
 const $=id=>document.getElementById(id);
@@ -295,12 +296,12 @@ function avgPts(){if(!S.pts.length)return;S.rt=B.map((_,i)=>{const v=S.pts.map(p
 const avgK=k=>{const v=S.pts.flatMap(p=>[p[k][2],p[k][3]]).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};
 function msg(t,err){const e=$('msg');e.textContent=t;e.className='msg'+(err?' err':'')}
 const AC=window.AudioContext||window.webkitAudioContext;
-async function getMic(){const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};if(S.dev)c.deviceId={exact:S.dev};
+async function getMic(sr){const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};if(S.dev)c.deviceId={exact:S.dev};if(sr)c.sampleRate={ideal:sr};
   const st=await navigator.mediaDevices.getUserMedia({audio:c});listDevs();return st}
 async function listDevs(){try{const d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='audioinput'&&x.deviceId&&x.deviceId!=='default');const sel=$('dev');
   sel.innerHTML='<option value="">Predeterminada (la UMC si está conectada)</option>';d.forEach((x,i)=>{const o=document.createElement('option');o.value=x.deviceId;o.textContent=x.label||('Entrada '+(i+1));sel.appendChild(o)});sel.value=S.dev;if(sel.value!==S.dev){S.dev='';sel.value=''}}catch(e){}}
 const WK='class R extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b);this.b=new Float32Array(4096);this.n=0}}}return true}}registerProcessor("f26rec",R)';
-async function capture(secs,onStart){const st=await getMic();let sr=0;try{sr=st.getAudioTracks()[0].getSettings().sampleRate||0}catch(e){}let ac;try{ac=sr?new AC({latencyHint:'playback',sampleRate:sr}):new AC({latencyHint:'playback'})}catch(e){ac=new AC()}if(ac.state==='suspended')await ac.resume();
+async function capture(secs,onStart,force){const want=force||S.sr||0,st=await getMic(want);let sr=want;if(!sr)try{sr=st.getAudioTracks()[0].getSettings().sampleRate||0}catch(e){}let ac;try{ac=sr?new AC({latencyHint:'playback',sampleRate:sr}):new AC({latencyHint:'playback'})}catch(e){ac=new AC()}if(ac.state==='suspended')await ac.resume();
   const src=ac.createMediaStreamSource(st),buf=[];let node,wk=false;
   try{const u=URL.createObjectURL(new Blob([WK],{type:'text/javascript'}));await ac.audioWorklet.addModule(u);node=new AudioWorkletNode(ac,'f26rec',{numberOfInputs:1,numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});node.port.onmessage=e=>buf.push(e.data);src.connect(node);wk=true}
   catch(e){node=ac.createScriptProcessor(16384,1,1);node.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ac.destination)}
@@ -462,6 +463,13 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
 $('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const g=Math.pow(10,S.lvl/20),sw=S.mode==='noise'?(o=>({out:o,N:o.length}))(pink(ac.sampleRate,g,4)):sweep(ac.sampleRate,g),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
   const nm=S.mode==='noise'?'el ruido':'el barrido';msg('Sale '+nm+' en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando '+nm+'…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 4 a 6 s más de silencio, para la grabación y súbela.');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
+$('diag').addEventListener('click',async()=>{const b=$('diag');b.disabled=true;const out=[];let best=0;
+  try{let info='';try{const t=(await getMic()).getAudioTracks()[0];const st=t.getSettings();info=(t.label||'entrada')+' · '+(st.sampleRate||'¿?')+' Hz · '+(st.channelCount||'¿?')+' canal(es)';t.stop()}catch(e){}
+    for(const sr of [48000,44100,96000,192000]){msg('Probando '+sr/1000+' kHz… silencio');try{const r=await capture(2.5,null,sr);const g=r.lost;out.push([sr,r.fs,g]);if(g<0.01&&!best)best=sr}catch(e){out.push([sr,0,null])}}
+    S.sr=best;save();
+    $('diagout').innerHTML='<p class="note">'+info.replace(/[&<>"']/g,'')+'</p><table><thead><tr><th>Pedido</th><th>Obtenido</th><th>Audio perdido</th></tr></thead><tbody>'+out.map(o=>`<tr><td>${o[0]/1000} kHz</td><td>${o[1]?o[1]/1000+' kHz':'–'}</td><td class="${o[2]==null?'':o[2]<0.01?'good':'bad'}">${o[2]==null?'no abre':Math.round(o[2]*100)+'%'}</td></tr>`).join('')+'</tbody></table>';
+    msg(best?'Listo: la app va a grabar a '+best/1000+' kHz, que no pierde audio. Ya puedes medir con «Medir punto».':'Ninguna frecuencia funcionó en Chrome con esta UMC. Usa la grabación externa.',!best);
+  }catch(e){msg('No pude usar el micrófono: '+(e&&e.message||e),1)}b.disabled=false});
 $('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,LAST.fs,true);v.setUint32(28,LAST.fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
   for(let i=0;i<n;i++)v.setFloat32(44+i*4,x[i],true);
