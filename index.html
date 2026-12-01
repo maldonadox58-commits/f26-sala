@@ -221,7 +221,7 @@ const B=[125,250,500,1000,2000,4000],BL=['125','250','500','1k','2k','4k'],C=343
 const USO={pa:['Eventos con PA (orquesta, fiestas)',V=>0.32*Math.log10(V)-0.17],voz:['Palabra (iglesia, conferencias)',V=>0.37*Math.log10(V)-0.14],mus:['Música acústica o coro',V=>0.45*Math.log10(V)+0.07],disco:['Discoteca o club',V=>Math.max(0.4,0.26*Math.log10(V)-0.14)]};
 const MAT={pers:['Público de pie','personas','por persona',[0.15,0.3,0.45,0.5,0.55,0.55]],cort:['Cortina pesada plisada','m²','separada de la pared',[0.14,0.35,0.55,0.72,0.7,0.65]],p5:['Panel de lana mineral 5 cm','m²','pegado a la pared',[0.2,0.65,0.95,1,0.95,0.9]],p10:['Panel 10 cm con cámara','m²','ataca también los graves',[0.6,0.95,1,1,1,0.95]],alf:['Alfombra en el piso','m²','',[0.08,0.24,0.57,0.69,0.71,0.73]]};
 const FM=[63,80,100,125,160,200,250];
-const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0};
+const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0,play:'same'};
 let S;try{S=Object.assign({},def,JSON.parse(localStorage.getItem('f26sala')||'{}'))}catch(e){S=Object.assign({},def)}
 const save=()=>{try{localStorage.setItem('f26sala',JSON.stringify(S))}catch(e){}};
 const $=id=>document.getElementById(id);
@@ -267,7 +267,7 @@ function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let bit=n>>1;for(
   for(let len=2;len<=n;len<<=1){const h=len>>1,ang=-2*Math.PI/len;for(let j=0;j<h;j++){const cr=Math.cos(ang*j),ci=Math.sin(ang*j);for(let i=j;i<n;i+=len){const b=i+h,xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[i]-xr;im[b]=im[i]-xi;re[i]+=xr;im[i]+=xi}}}}
 function conv(a,b){const L=a.length+b.length-1;let n=1;while(n<L)n<<=1;const ar=new Float64Array(n),ai=new Float64Array(n),br=new Float64Array(n),bi=new Float64Array(n);ar.set(a);br.set(b);fft(ar,ai);fft(br,bi);
   for(let i=0;i<n;i++){const r=ar[i]*br[i]-ai[i]*bi[i],m=ar[i]*bi[i]+ai[i]*br[i];ar[i]=r;ai[i]=-m}fft(ar,ai);const o=new Float32Array(L);for(let i=0;i<L;i++)o[i]=ar[i]/n;return o}
-function sweep(fs,g){const f1=30,f2=Math.min(20000,fs*0.45),T=4,N=Math.round(T*fs),L=Math.log(f2/f1),K=2*Math.PI*f1*T/L,fd=Math.round(fs*0.05),sw=new Float32Array(N),inv=new Float32Array(N);
+function sweep(fs,g){const f1=30,f2=19000,T=4,N=Math.round(T*fs),L=Math.log(f2/f1),K=2*Math.PI*f1*T/L,fd=Math.round(fs*0.05),sw=new Float32Array(N),inv=new Float32Array(N);
   for(let i=0;i<N;i++){const w=i<fd?i/fd:i>N-fd?(N-i)/fd:1;sw[i]=Math.sin(K*(Math.exp(i/fs*L/T)-1))*w}
   for(let i=0;i<N;i++)inv[i]=sw[N-1-i]*Math.exp(-(i/fs)*L/T);
   const out=sw.map(v=>v*g);return {out,inv,N}}
@@ -305,23 +305,33 @@ async function capture(secs,onStart,force){const want=force||S.sr||0,st=await ge
   const src=ac.createMediaStreamSource(st),buf=[];let node,wk=false;
   try{const u=URL.createObjectURL(new Blob([WK],{type:'text/javascript'}));await ac.audioWorklet.addModule(u);node=new AudioWorkletNode(ac,'f26rec',{numberOfInputs:1,numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});node.port.onmessage=e=>buf.push(e.data);src.connect(node);wk=true}
   catch(e){node=ac.createScriptProcessor(16384,1,1);node.onaudioprocess=e=>buf.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ac.destination)}
-  const t0=ac.currentTime;if(onStart)onStart(ac);
+  const t0=ac.currentTime;if(onStart)await onStart(ac);
   await new Promise(r=>setTimeout(r,secs*1000));const el=ac.currentTime-t0;
   src.disconnect();node.disconnect();st.getTracks().forEach(t=>t.stop());
   const n=buf.reduce((a,b)=>a+b.length,0),x=new Float32Array(n);let o=0;for(const b of buf){x.set(b,o);o+=b.length}const fs=ac.sampleRate;ac.close();
   const short=1-n/((el-(wk?0.1:0.4))*fs),lost=Math.max(gaps(x),short>0.15?short:0,0);return {x,fs,lost}}
 function gaps(x){const n=x.length;let f0=0;while(f0<n&&x[f0]===0)f0++;f0=Math.min(n,f0+Math.round(n*0.04));let e=n;while(e>f0&&x[e-1]===0)e--;let z=0,run=0;for(let i=f0;i<e;i++){if(x[i]===0)run++;else{if(run>=32)z+=run;run=0}}return z/Math.max(1,e-f0)}
+function wav16(o,r,lead){const n=o.length+Math.round(lead*r),b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(p,t)=>{for(let i=0;i<t.length;i++)v.setUint8(p+i,t.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,r,true);v.setUint32(28,r*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  const off=n-o.length;for(let i=0;i<o.length;i++)v.setInt16(44+(off+i)*2,Math.max(-1,Math.min(1,o[i]))*32767,true);return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
+const PLAY={same:'mismo contexto',sep44:'contexto aparte 44.1 kHz',sep48:'contexto aparte 48 kHz',el:'reproductor de audio'};
+function player(st){
+  if(st==='sep44'||st==='sep48'){const pc=new AC({sampleRate:st==='sep44'?44100:48000});pc.resume().catch(()=>{});
+    return {play:(ac,gen,d)=>{const o=gen(pc.sampleRate),b=pc.createBuffer(1,o.length,pc.sampleRate);b.copyToChannel(o,0);const s=pc.createBufferSource();s.buffer=b;s.connect(pc.destination);s.start(pc.currentTime+d);return pc.state==='running'},close:()=>{try{pc.close()}catch(e){}}}}
+  if(st==='el'){const a=new Audio();a.src=wav16(new Float32Array(100),44100,0);a.play().catch(()=>{});
+    return {play:async(ac,gen,d)=>{a.src=wav16(gen(ac.sampleRate),ac.sampleRate,d);try{await a.play();return true}catch(e){return false}},close:()=>{a.pause()}}}
+  return {play:(ac,gen,d)=>{const o=gen(ac.sampleRate),b=ac.createBuffer(1,o.length,ac.sampleRate);b.copyToChannel(o,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+d);return true},close:()=>{}}}
 const peakOf=x=>{let m=0;for(let i=0;i<x.length;i++){const a=Math.abs(x[i]);if(a>m)m=a}return m};
 $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
   try{
     if(S.mode==='noise'){
-      const r=await capture(0.4+4+4,ac=>{const o=pink(ac.sampleRate,Math.pow(10,S.lvl/20),4),bf=ac.createBuffer(1,o.length,ac.sampleRate);bf.copyToChannel(o,0);const s=ac.createBufferSource();s.buffer=bf;s.connect(ac.destination);s.start(ac.currentTime+0.4);msg('Sonando el ruido… luego se corta')});
+      const P=player(S.play);const r=await capture(0.4+4+4,ac=>{msg('Sonando el ruido… luego se corta');return P.play(ac,fs=>pink(fs,Math.pow(10,S.lvl/20),4),0.4)});P.close();
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       if(r.lost>0.01)msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Usa «Reproducir ruido rosa cortado» con una app de grabación y súbela.',1);else run(r.x,r.fs,'Ruido');
     }else if(S.mode==='sweep'){
-      let sw=null;const tail=4,pre=0.4;
-      const r=await capture(pre+4+tail+0.3,ac=>{sw=sweep(ac.sampleRate,Math.pow(10,S.lvl/20));const b=ac.createBuffer(1,sw.N,ac.sampleRate);b.copyToChannel(sw.out,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+pre);msg('Midiendo… silencio en el salón')});
+      const tail=4,pre=0.4,P=player(S.play);
+      const r=await capture(pre+4+tail+0.3,ac=>{msg('Midiendo… silencio en el salón');return P.play(ac,fs=>sweep(fs,Math.pow(10,S.lvl/20)).out,pre)});P.close();const sw=sweep(r.fs,1);
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       const pk=peakOf(r.x);
       if(r.lost>0.01){msg('Chrome está recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Así no se puede medir. Usa «Solo reproducir barrido» y graba con una app de grabación, luego súbela.',1)}
@@ -463,13 +473,16 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
 $('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const g=Math.pow(10,S.lvl/20),sw=S.mode==='noise'?(o=>({out:o,N:o.length}))(pink(ac.sampleRate,g,4)):sweep(ac.sampleRate,g),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
   const nm=S.mode==='noise'?'el ruido':'el barrido';msg('Sale '+nm+' en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando '+nm+'…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 4 a 6 s más de silencio, para la grabación y súbela.');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
-$('diag').addEventListener('click',async()=>{const b=$('diag');b.disabled=true;const out=[];let best=0;
+$('diag').addEventListener('click',async()=>{const b=$('diag');b.disabled=true;const out=[],dup=[];let best=0;const PS={};for(const k in PLAY)PS[k]=player(k);
   try{let info='';try{const t=(await getMic()).getAudioTracks()[0];const st=t.getSettings();info=(t.label||'entrada')+' · '+(st.sampleRate||'¿?')+' Hz · '+(st.channelCount||'¿?')+' canal(es)';t.stop()}catch(e){}
     for(const sr of [48000,44100,96000,192000]){msg('Probando '+sr/1000+' kHz… silencio');try{const r=await capture(4,null,sr);const g=r.lost;out.push([sr,r.fs,g])}catch(e){out.push([sr,0,null])}}
     {const ok=out.filter(o=>o[2]!=null&&o[2]<0.01).sort((a,b)=>a[2]-b[2]);best=ok.length?ok[0][0]:0}
-    S.sr=best;S.diag=info+' → '+out.map(o=>o[0]/1000+' kHz: '+(o[2]==null?'no abre':Math.round(o[2]*100)+'% perdido')).join(' · ')+(best?' → usa '+best/1000+' kHz':' → ninguna sirve');save();
+    let bp='';if(best){S.sr=best;for(const k in PLAY){msg('Probando grabar y reproducir a la vez: '+PLAY[k]+'… (suena ruido bajito)');try{let sono=false;const r=await capture(4,async ac=>{sono=await PS[k].play(ac,fs=>pink(fs,0.03,3),0.3)},best);dup.push([k,r.lost,sono]);if(!bp&&sono&&r.lost<0.01)bp=k}catch(e){dup.push([k,null,false])}}}
+    for(const k in PS)PS[k].close();S.play=bp||'same';
+    S.sr=best;S.diag=info+' → '+out.map(o=>o[0]/1000+' kHz: '+(o[2]==null?'no abre':Math.round(o[2]*100)+'% perdido')).join(' · ')+(best?' → usa '+best/1000+' kHz':' → ninguna sirve')+(dup.length?' | Grabar y reproducir a la vez: '+dup.map(d=>PLAY[d[0]]+' '+(d[1]==null?'falla':Math.round(d[1]*100)+'%'+(d[2]?'':' (no sonó)'))).join(' · ')+(bp?' → usa '+PLAY[bp]:' → ninguna sirve'):'');save();
     $('diagout').innerHTML='<p class="note">'+info.replace(/[&<>"']/g,'')+'</p><table><thead><tr><th>Pedido</th><th>Obtenido</th><th>Audio perdido</th></tr></thead><tbody>'+out.map(o=>`<tr><td>${o[0]/1000} kHz</td><td>${o[1]?o[1]/1000+' kHz':'–'}</td><td class="${o[2]==null?'':o[2]<0.01?'good':'bad'}">${o[2]==null?'no abre':Math.round(o[2]*100)+'%'}</td></tr>`).join('')+'</tbody></table>';
-    msg(best?'Listo: la app va a grabar a '+best/1000+' kHz, que no pierde audio. Ya puedes medir con «Medir punto».':'Ninguna frecuencia funcionó en Chrome con esta UMC. Usa la grabación externa.',!best);
+    $('diagout').innerHTML+=dup.length?'<table><thead><tr><th>Reproducir con</th><th>Audio perdido</th></tr></thead><tbody>'+dup.map(d=>`<tr><td>${PLAY[d[0]]}</td><td class="${d[1]!=null&&d[1]<0.01&&d[2]?'good':'bad'}">${d[1]==null?'falla':Math.round(d[1]*100)+'%'}${d[2]?'':' · no sonó'}</td></tr>`).join('')+'</tbody></table>':'';
+    msg(best&&bp?'Listo: graba a '+best/1000+' kHz y reproduce con '+PLAY[bp]+'. Ya puedes medir con «Medir punto».':best?'Grabar solo funciona a '+best/1000+' kHz, pero al reproducir a la vez se pierde audio. Usa la medición con Termux o grabadora externa.':'Ninguna frecuencia funcionó en Chrome con esta UMC.',!(best&&bp));
   }catch(e){msg('No pude usar el micrófono: '+(e&&e.message||e),1)}b.disabled=false});
 $('wav').addEventListener('click',()=>{if(!LAST)return;const x=LAST.x,n=x.length,b=new ArrayBuffer(44+n*4),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i))};
   w(0,'RIFF');v.setUint32(4,36+n*4,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,3,true);v.setUint16(22,1,true);v.setUint32(24,LAST.fs,true);v.setUint32(28,LAST.fs*4,true);v.setUint16(32,4,true);v.setUint16(34,32,true);w(36,'data');v.setUint32(40,n*4,true);
