@@ -115,6 +115,7 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
         </ol>
 </div>
       </div>
+      <p class="note" id="extnote" hidden>Para usar otra fuente: en el otro teléfono baja <a href="senales/f26-barrido.wav">f26-barrido.wav</a> o <a href="senales/f26-ruido-rosa.wav">f26-ruido-rosa.wav</a> y conéctalo al PA o a la consola. En la consola también sirve su propio ruido rosa: lo enciendes y lo cortas con mute.</p>
       <div id="m-noise" hidden>
         <ol class="steps">
           <li>Mismo cableado que el barrido: dbx a la entrada 1, salidas de la UMC al PA.</li>
@@ -126,6 +127,7 @@ textarea{width:100%;min-height:180px;font:14px/1.5 ui-monospace,monospace;paddin
       <div class="form" id="m-lvl">
           <div><label for="dev">Entrada</label><select id="dev"><option value="">Predeterminada (la UMC si está conectada)</option></select></div>
           <div><label for="srsel">Frecuencia de trabajo</label><select id="srsel"><option value="0">Automática (diagnóstico)</option><option value="44100">44.1 kHz</option><option value="48000">48 kHz</option><option value="96000">96 kHz</option></select></div>
+          <div><label for="ext">Señal de prueba</label><select id="ext"><option value="0">Sale de este teléfono</option><option value="1">Sale de otra fuente (consola u otro teléfono)</option></select></div>
           <div><label for="lvl">Nivel del barrido: <span id="lvlv"></span></label><input id="lvl" type="range" min="-30" max="0" step="1"></div>
         
       <div id="m-clap" hidden>
@@ -222,7 +224,7 @@ const B=[125,250,500,1000,2000,4000],BL=['125','250','500','1k','2k','4k'],C=343
 const USO={pa:['Eventos con PA (orquesta, fiestas)',V=>0.32*Math.log10(V)-0.17],voz:['Palabra (iglesia, conferencias)',V=>0.37*Math.log10(V)-0.14],mus:['Música acústica o coro',V=>0.45*Math.log10(V)+0.07],disco:['Discoteca o club',V=>Math.max(0.4,0.26*Math.log10(V)-0.14)]};
 const MAT={pers:['Público de pie','personas','por persona',[0.15,0.3,0.45,0.5,0.55,0.55]],cort:['Cortina pesada plisada','m²','separada de la pared',[0.14,0.35,0.55,0.72,0.7,0.65]],p5:['Panel de lana mineral 5 cm','m²','pegado a la pared',[0.2,0.65,0.95,1,0.95,0.9]],p10:['Panel 10 cm con cámara','m²','ataca también los graves',[0.6,0.95,1,1,1,0.95]],alf:['Alfombra en el piso','m²','',[0.08,0.24,0.57,0.69,0.71,0.73]]};
 const FM=[63,80,100,125,160,200,250];
-const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0,play:'same'};
+const def={L:25,W:15,H:6,uso:'pa',rt:[2.4,2.2,2,1.8,1.6,1.3],src:'ejemplo',pers:0,cort:0,p5:0,p10:0,alf:0,caja:37,cajas:4,fm:100,dist:25,band:2,mode:'sweep',lvl:-12,dev:'',pts:[],sr:0,play:'same',ext:false};
 let S;try{S=Object.assign({},def,JSON.parse(localStorage.getItem('f26sala')||'{}'))}catch(e){S=Object.assign({},def)}
 const save=()=>{try{localStorage.setItem('f26sala',JSON.stringify(S))}catch(e){}};
 const $=id=>document.getElementById(id);
@@ -322,7 +324,7 @@ function player(st){
   if(st==='el'){const a=new Audio();a.src=wav16(new Float32Array(100),44100,0);a.play().catch(()=>{});
     return {play:async(ac,gen,d)=>{a.src=wav16(gen(ac.sampleRate),ac.sampleRate,d);try{await a.play();return true}catch(e){return false}},close:()=>{a.pause()}}}
   return {play:(ac,gen,d)=>{const o=gen(ac.sampleRate),b=ac.createBuffer(1,o.length,ac.sampleRate);b.copyToChannel(o,0);const s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(ac.currentTime+d);return true},close:()=>{}}}
-async function measure(secs,gen,pre,label){const P=player(S.play);let r=null;
+async function measure(secs,gen,pre,label){const P=S.ext?{play:()=>true,close:()=>{}}:player(S.play);let r=null;
   try{const t=await getMic(S.sr);t.getTracks().forEach(k=>k.stop());await new Promise(z=>setTimeout(z,300))}catch(e){}
   for(let i=1;i<=3;i++){r=await capture(secs,ac=>{msg(label+(i>1?' (intento '+i+')':''));return P.play(ac,gen,pre)});if(r.lost<=0.02)break;
     if(i<3){msg('Se perdió el '+Math.round(r.lost*100)+'% del audio; reabro la UMC y repito…');try{const t=await getMic(S.sr);t.getTracks().forEach(k=>k.stop())}catch(e){}await new Promise(z=>setTimeout(z,600))}}
@@ -332,12 +334,12 @@ $('rec').addEventListener('click',async()=>{
   const btn=$('rec');btn.disabled=true;
   try{
     if(S.mode==='noise'){
-      const r=await measure(0.4+4+4,fs=>pink(fs,Math.pow(10,S.lvl/20),4),0.4,'Sonando el ruido… luego se corta');
+      const r=S.ext?await measure(14,null,0,'Grabando 14 s: enciende el ruido rosa en la otra fuente, a los 5 s córtalo de golpe y deja silencio'):await measure(0.4+4+4,fs=>pink(fs,Math.pow(10,S.lvl/20),4),0.4,'Sonando el ruido… luego se corta');
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       if(r.lost>0.02)msg('Después de 3 intentos Chrome sigue recibiendo la UMC a pedazos: se perdió el '+Math.round(r.lost*100)+'% del audio. Usa «Reproducir ruido rosa cortado» con una app de grabación y súbela.',1);else run(r.x,r.fs,'Ruido');
     }else if(S.mode==='sweep'){
       const tail=4,pre=0.4;
-      const r=await measure(pre+4+tail+0.3,fs=>sweep(fs,Math.pow(10,S.lvl/20)).out,pre,'Midiendo… silencio en el salón');const sw=sweep(r.fs,1);
+      const r=S.ext?await measure(16,null,0,'Grabando 16 s: reproduce ya f26-barrido.wav en la otra fuente'):await measure(pre+4+tail+0.3,fs=>sweep(fs,Math.pow(10,S.lvl/20)).out,pre,'Midiendo… silencio en el salón');const sw=sweep(r.fs,1);
       LAST={x:r.x,fs:r.fs,lvl:S.lvl,lost:r.lost};$('wav').hidden=false;
       const pk=peakOf(r.x);
       if(r.lost>0.02){msg('Después de 3 intentos Chrome sigue recibiendo la UMC a pedazos (se perdió el '+Math.round(r.lost*100)+'%). Así no se puede medir. Usa «Solo reproducir barrido» y graba con una app de grabación, luego súbela.',1)}
@@ -379,7 +381,7 @@ function renderMedir(){
   const c5=avgK('c50'),c8=avgK('c80');$('c50').textContent=c5==null?'–':nf(c5,1)+' dB';$('c80').textContent=c8==null?'–':nf(c8,1)+' dB';
   $('pts').innerHTML=S.pts.map((p,i)=>`<div class="pt"><b>Punto ${i+1}</b><span>${p.k} · ${p.rt[2]&&p.rt[3]?nf((p.rt[2]+p.rt[3])/2,2)+' s':'–'}${p.c80[3]!=null?' · C80 '+nf(p.c80[3],1)+' dB':''}${p.dr[3]!=null?' · rango '+p.dr[3]+' dB':''}</span><button type="button" data-del="${i}">Quitar</button></div>`).join('');
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===S.mode));
-  $('m-sweep').hidden=S.mode!=='sweep';$('m-lvl').hidden=S.mode==='clap';$('m-noise').hidden=S.mode!=='noise';$('m-clap').hidden=S.mode!=='clap';$('rec').textContent=S.mode==='sweep'?'Medir punto (≈ 9 s)':S.mode==='noise'?'Medir con ruido (≈ 9 s)':'Grabar golpe (6 s)';
+  $('m-sweep').hidden=S.mode!=='sweep';$('m-lvl').hidden=S.mode==='clap';$('extnote').hidden=!S.ext||S.mode==='clap';$('m-noise').hidden=S.mode!=='noise';$('m-clap').hidden=S.mode!=='clap';$('rec').textContent=S.mode==='sweep'?(S.ext?'Grabar barrido externo (16 s)':'Medir punto (≈ 9 s)'):S.mode==='noise'?(S.ext?'Grabar ruido externo (14 s)':'Medir con ruido (≈ 9 s)'):'Grabar golpe (6 s)';
   $('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode==='clap';$('play').textContent=S.mode==='noise'?'Reproducir ruido rosa cortado':'Solo reproducir barrido';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':S.mode==='noise'?'Subir ruido grabado':'Subir golpe grabado';
   $('chips').innerHTML=BL.map((b,i)=>`<button type="button" data-b="${i}" class="${i==S.band?'on':''}">${b} Hz</button>`).join('');
   B.forEach((f,i)=>{const r=M&&M[i];$('q'+i).textContent=r&&r.rt?(r.met+' · rango '+Math.round(r.dr)+' dB'):r?'sin dato':''});
@@ -466,6 +468,7 @@ document.querySelectorAll('[data-k]').forEach(el=>{el.value=(el.id.startsWith('m
 document.querySelectorAll('[data-rt]').forEach(el=>el.addEventListener('input',()=>{const v=parseFloat(el.value);if(isFinite(v)&&v>0.05){S.rt[+el.dataset.rt]=v;S.src='manual';renderAll()}}));
 $('chips').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(b){S.band=+b.dataset.b;renderMedir();save()}});
 $('srsel').value=String(S.sr||0);if($('srsel').value==='')$('srsel').value='0';$('srsel').addEventListener('change',e=>{S.sr=+e.target.value;S.play='same';save();msg(S.sr?'La app va a trabajar a '+S.sr/1000+' kHz.':'Usa «Diagnóstico de entrada» para elegir la frecuencia.')});
+$('ext').value=S.ext?'1':'0';$('ext').addEventListener('change',e=>{S.ext=e.target.value==='1';save();renderMedir()});
 $('lvl').value=S.lvl;$('lvl').addEventListener('input',e=>{S.lvl=+e.target.value;$('lvlv').textContent=S.lvl+' dBFS';$('play').hidden=S.mode==='clap';$('play').textContent=S.mode==='noise'?'Reproducir ruido rosa cortado':'Solo reproducir barrido';$('exthelp').hidden=S.mode!=='sweep';$('uplbl').textContent=S.mode==='sweep'?'Subir barrido grabado':S.mode==='noise'?'Subir ruido grabado':'Subir golpe grabado';save()});
 $('dev').addEventListener('change',e=>{S.dev=e.target.value;save()});
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{S.mode=b.dataset.mode;renderMedir();save()}));
@@ -476,7 +479,7 @@ function report(){const V=vol(),m=tm(),a=after(),h=S.caja/100,Lr=S.cajas*h,c5=av
   'RT60 por banda: '+S.rt.map((t,i)=>BL[i]+' Hz '+nf(t,2)+' s').join(' · '),`Ahora en 500 Hz–1 kHz: ${nf(mid(S.rt),2)} s · meta: ${nf(m,2)} s`,
   c5!=null?`Claridad: C50 ${nf(c5,1)} dB (voz) · C80 ${nf(c8,1)} dB (música)`:'',`Distancia crítica: ${nf(dc(mid(S.rt)),1)} m`,'',
   `Line array: ${S.cajas} cajas de ${S.caja} cm (${nf(Lr,2)} m) controlan hasta ${nf(C/Lr,0)} Hz. Para ${S.fm} Hz hacen falta ${need}.`,
-  mats.length?`Tratamiento propuesto: ${mats.join(', ')} → la sala pasa de ${nf(mid(S.rt),2)} s a ${nf(mid(a),2)} s.`:'','',S.diag?'Diagnóstico de entrada: '+S.diag:'',S.last?'Último aviso de la app: '+S.last:'','Frecuencia de trabajo: '+(S.sr?S.sr+' Hz':'automática')+' · reproducción: '+(PLAY[S.play]||'mismo contexto'),LAST?'Última grabación: '+LAST.fs+' Hz, audio perdido '+Math.round((LAST.lost||0)*100)+'%':'','','Medido con F-26 Sala.'].filter((l,i,arr)=>l!==''||arr[i-1]!=='').join('\n')}
+  mats.length?`Tratamiento propuesto: ${mats.join(', ')} → la sala pasa de ${nf(mid(S.rt),2)} s a ${nf(mid(a),2)} s.`:'','',S.diag?'Diagnóstico de entrada: '+S.diag:'',S.last?'Último aviso de la app: '+S.last:'','Señal: '+(S.ext?'otra fuente':'este teléfono')+' · Frecuencia de trabajo: '+(S.sr?S.sr+' Hz':'automática')+' · reproducción: '+(PLAY[S.play]||'mismo contexto'),LAST?'Última grabación: '+LAST.fs+' Hz, audio perdido '+Math.round((LAST.lost||0)*100)+'%':'','','Medido con F-26 Sala.'].filter((l,i,arr)=>l!==''||arr[i-1]!=='').join('\n')}
 $('copy').addEventListener('click',async()=>{const t=report();try{await navigator.clipboard.writeText(t);msg('Informe copiado. Pégalo en WhatsApp o en el correo al cliente.')}catch(e){$('rep').value=t;$('repbox').hidden=false;$('rep').focus();$('rep').select()}});
 $('play').addEventListener('click',async()=>{const b=$('play');b.disabled=true;try{const ac=new AC({sampleRate:48000});if(ac.state==='suspended')await ac.resume();const g=Math.pow(10,S.lvl/20),sw=S.mode==='noise'?(o=>({out:o,N:o.length}))(pink(ac.sampleRate,g,4)):sweep(ac.sampleRate,g),bf=ac.createBuffer(1,sw.N,ac.sampleRate);bf.copyToChannel(sw.out,0);const src=ac.createBufferSource();src.buffer=bf;src.connect(ac.destination);
   const nm=S.mode==='noise'?'el ruido':'el barrido';msg('Sale '+nm+' en 2 s…');src.start(ac.currentTime+2);setTimeout(()=>msg('Sonando '+nm+'…'),2000);await new Promise(r=>setTimeout(r,6200));msg('Listo. Deja grabar 4 a 6 s más de silencio, para la grabación y súbela.');setTimeout(()=>ac.close(),500)}catch(e){msg('No pude reproducir el barrido.',1)}b.disabled=false});
